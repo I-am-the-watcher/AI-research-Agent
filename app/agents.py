@@ -5,6 +5,7 @@ from .models import Plan, Extraction, Finding, Verification, SubTask
 from .tools import web_search, credibility
 from .config import MAX_SUBTASKS
 from . import rag
+from . import db
 
 # ---------------------------------------------------------------- Planner
 PLANNER_SYS = (
@@ -51,11 +52,24 @@ def _norm(s: str) -> str:
     return re.sub(r"\W+", " ", s).lower().strip()
 
 
+def _quote_in_text(quote: str, full_text: str) -> bool:
+    """Check if a quote appears in text with word-boundary awareness."""
+    q = _norm(quote)
+    t = _norm(full_text)
+    if not q:
+        return False
+    # Use regex with word boundaries to avoid partial matches
+    pattern = r"(?:^|\s)" + re.escape(q) + r"(?:\s|$)"
+    return bool(re.search(pattern, t))
+
+
 def researcher(payload):
     """Runs once per sub-task, in parallel (LangGraph Send fan-out)."""
     task: SubTask = payload["task"]
+    results, credits = web_search(task.query)
+    db.add_tavily_usage(credits)
     results = [
-        r for r in web_search(task.query)
+        r for r in results
         if len(r.get("raw_content") or r.get("content") or "") > 200
     ]
     docs = [(r.get("raw_content") or r["content"])[:20000] for r in results]
@@ -68,10 +82,10 @@ def researcher(payload):
             f"Sub-task: {task.query} ({task.purpose})\n\nText:\n" + "\n---\n".join(chunks),
             Extraction,
         )
-        cred = credibility(r["url"], r.get("score", 0.5))
-        for c in ex.claims:
-            # Source verification: drop claims whose quote isn't really in the page
-            if _norm(c.quote) and _norm(c.quote) in _norm(full_text):
+cred = credibility(r["url"], r.get("score", 0.5))
+    for c in ex.claims:
+        # Source verification: drop claims whose quote isn't really in the page
+        if _quote_in_text(c.quote, full_text):
                 findings.append(
                     Finding(
                         task_id=task.id,

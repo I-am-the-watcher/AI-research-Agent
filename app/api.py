@@ -3,6 +3,7 @@ from fastapi import FastAPI, BackgroundTasks, HTTPException
 from pydantic import BaseModel
 from . import db
 from .graph import run_research
+from .tools import web_search
 
 
 @asynccontextmanager
